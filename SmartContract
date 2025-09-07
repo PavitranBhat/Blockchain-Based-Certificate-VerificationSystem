@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0
+pragma solidity >=0.7.0 <0.9.0;
+
+contract DocumentVerification {
+    address public owner;
+    uint16 public exporterCount = 0;
+    uint16 public docCount = 0;
+
+    constructor() {
+        owner = msg.sender;
+    }
+
+    struct DocRecord {
+        uint256 blockNumber;    // block number when added
+        uint256 issuedAt;       // unix timestamp when added
+        address issuer;         // address who added (exporter)
+        string issuerName;      // human readable issuer info (school/company)
+        string ipfsCid;         // IPFS CID where the file is stored
+        bool exists;            // quick existence check
+    }
+
+    struct Exporter {
+        uint256 addedAtBlock;
+        string info; // e.g. "XYZ College"
+        bool exists;
+    }
+
+    mapping(bytes32 => DocRecord) private docs;
+    mapping(address => Exporter) private exporters;
+
+    // Events
+    event ExporterAdded(address indexed exporter, string info, uint256 blockNumber);
+    event ExporterRemoved(address indexed exporter, uint256 blockNumber);
+    event DocAdded(address indexed issuer, bytes32 indexed docHash, string ipfsCid, string issuerName, uint256 issuedAt, uint256 blockNumber);
+    event DocDeleted(address indexed issuer, bytes32 indexed docHash, uint256 blockNumber);
+
+    // Modifiers
+    modifier onlyOwner() {
+        require(msg.sender == owner, "Caller is not owner");
+        _;
+    }
+
+    modifier onlyExporter() {
+        require(exporters[msg.sender].exists, "Caller not authorized exporter");
+        _;
+    }
+
+    modifier validAddress(address _a) {
+        require(_a != address(0), "Invalid address");
+        _;
+    }
+
+    // Owner manages exporters
+    function addExporter(address _addr, string calldata _info) external onlyOwner validAddress(_addr) {
+        require(!exporters[_addr].exists, "Exporter already added");
+        exporters[_addr] = Exporter(block.number, _info, true);
+        exporterCount++;
+        emit ExporterAdded(_addr, _info, block.number);
+    }
+
+    function removeExporter(address _addr) external onlyOwner {
+        require(exporters[_addr].exists, "Exporter not found");
+        delete exporters[_addr];
+        exporterCount--;
+        emit ExporterRemoved(_addr, block.number);
+    }
+
+    function updateExporterInfo(address _addr, string calldata _newInfo) external onlyOwner {
+        require(exporters[_addr].exists, "Exporter not found");
+        exporters[_addr].info = _newInfo;
+    }
+
+    function getExporterInfo(address _addr) external view returns (string memory) {
+        require(exporters[_addr].exists, "Exporter not found");
+        return exporters[_addr].info;
+    }
+
+    // Main functions
+    function addDocument(bytes32 _docHash, string calldata _ipfsCid, string calldata _issuerName) external onlyExporter {
+        require(!docs[_docHash].exists, "Document already exists");
+        docs[_docHash] = DocRecord({
+            blockNumber: block.number,
+            issuedAt: block.timestamp,
+            issuer: msg.sender,
+            issuerName: _issuerName,
+            ipfsCid: _ipfsCid,
+            exists: true
+        });
+        docCount++;
+        emit DocAdded(msg.sender, _docHash, _ipfsCid, _issuerName, block.timestamp, block.number);
+    }
+
+    // Soft delete by the original issuer
+    function deleteDocument(bytes32 _docHash) external {
+        require(docs[_docHash].exists, "Document not found");
+        require(docs[_docHash].issuer == msg.sender || msg.sender == owner, "Not authorized to delete");
+        delete docs[_docHash];
+        docCount--;
+        emit DocDeleted(msg.sender, _docHash, block.number);
+    }
+
+    // Read-only getter
+    function getDocument(bytes32 _docHash) external view returns (
+        bool exists,
+        uint256 blockNumber,
+        uint256 issuedAt,
+        address issuer,
+        string memory issuerName,
+        string memory ipfsCid
+    ) {
+        DocRecord memory r = docs[_docHash];
+        return (r.exists, r.blockNumber, r.issuedAt, r.issuer, r.issuerName, r.ipfsCid);
+    }
+
+    // Allow owner to transfer ownership
+    function transferOwnership(address _newOwner) external onlyOwner validAddress(_newOwner) {
+        owner = _newOwner;
+    }
+}
